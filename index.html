@@ -13,12 +13,14 @@ label{display:block;font-weight:600;font-size:14px;margin:0 0 16px}
 input{display:block;width:100%;margin-top:6px;padding:11px 12px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 button{width:100%;padding:12px;font:inherit;font-weight:650;border:0;border-radius:8px;background:var(--ac);color:var(--on);cursor:pointer}
 button:disabled{opacity:.6;cursor:wait}:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.ck{display:flex;align-items:center;gap:10px;font-weight:400;cursor:pointer}.ck input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--ac)}
 #msg{min-height:24px;margin:14px 0 0;font-size:14px}#msg.e{color:var(--err)}
 </style></head><body><main>
 <h1>Cuaderno</h1><p id="sub">Entra para continuar.</p>
 <form id="f"><label>Usuario<input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
 <label>Contraseña<input id="c" name="password" type="password" autocomplete="current-password" required></label>
 <label id="r" hidden>Repite la contraseña<input id="c2" type="password" autocomplete="new-password"></label>
+<label class="ck" id="lm"><input id="m" type="checkbox" checked>Mantener la sesión en este navegador</label>
 <button id="b" disabled>Entrar</button><p id="msg" role="status"></p></form>
 <textarea id="out" hidden readonly aria-label="Llave pública"></textarea>
 </main><script>
@@ -27,6 +29,12 @@ const b64=a=>{let s='';a=new Uint8Array(a);for(let i=0;i<a.length;i+=8192)s+=Str
 const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const R={name:'RSA-OAEP',hash:'SHA-256'};let key=null;
 const say=(t,e)=>{$('msg').textContent=t;$('msg').className=e?'e':''};
+const DIAS=30;
+const caja=(modo,f)=>new Promise((si,no)=>{const o=indexedDB.open('cuaderno',1);o.onupgradeneeded=()=>o.result.createObjectStore('s');o.onerror=()=>no(o.error);
+ o.onsuccess=()=>{const db=o.result,t=db.transaction('s',modo),q=f(t.objectStore('s'));t.oncomplete=()=>{db.close();si(q.result)};t.onabort=t.onerror=()=>{db.close();no(t.error)}}});
+const olvidar=()=>caja('readwrite',s=>s.clear()).catch(()=>{});
+const guardar=pk=>caja('readwrite',s=>s.put({pk,w:key.w,hasta:Date.now()+DIAS*864e5},'sesion')).catch(()=>{});
+async function recordada(){try{const x=await caja('readonly',s=>s.get('sesion'));if(!x)return null;if(x.w===key.w&&x.hasta>Date.now())return x.pk;await olvidar()}catch{}return null}
 async function kdf(salt,n){const m=await S.importKey('raw',T.encode($('u').value.trim().toLowerCase()+'\n'+$('c').value.normalize('NFC')),'PBKDF2',false,['deriveKey']);
  return S.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:n},m,{name:'AES-GCM',length:256},false,['wrapKey','unwrapKey'])}
 async function crear(){
@@ -41,6 +49,8 @@ async function entrar(){
  say('Abriendo…');let pk;
  try{pk=await S.unwrapKey('pkcs8',un(key.w),await kdf(un(key.s),key.n),{name:'AES-GCM',iv:un(key.i)},R,false,['decrypt'])}
  catch{return say('Usuario o contraseña incorrectos.',1)}
+ await($('m').checked?guardar(pk):olvidar());await abrir(pk)}
+async function abrir(pk){
  try{const r=await fetch('data.json?'+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();
  const k=await S.importKey('raw',await S.decrypt(R,pk,un(d.k)),'AES-GCM',false,['decrypt']);
  const h=new TextDecoder().decode(await S.decrypt({name:'AES-GCM',iv:un(d.i)},k,un(d.c))).trimEnd();
@@ -48,7 +58,9 @@ async function entrar(){
 $('f').addEventListener('submit',async e=>{e.preventDefault();$('b').disabled=true;await new Promise(r=>setTimeout(r,30));
  try{await(key?entrar():crear())}catch{say('Algo falló. Inténtalo de nuevo.',1)}if($('b'))$('b').disabled=false});
 (async()=>{try{const r=await fetch('key.json?'+Date.now(),{cache:'no-store'});if(r.ok)key=await r.json();else if(r.status!==404)throw 0;
- if(!key){$('sub').textContent='Crea tu acceso. Guárdalo bien: no hay forma de recuperarlo.';$('r').hidden=false;$('c2').required=true;$('c').autocomplete='new-password';$('b').textContent='Crear acceso'}
+ if(!key){$('sub').textContent='Crea tu acceso. Guárdalo bien: no hay forma de recuperarlo.';$('r').hidden=false;$('c2').required=true;$('lm').hidden=true;$('c').autocomplete='new-password';$('b').textContent='Crear acceso'}
+ if(key){const pk=await recordada();if(pk){$('f').querySelectorAll('label').forEach(x=>x.style.display='none');$('b').style.display='none';say('Abriendo…');await abrir(pk);if(!$('f'))return;
+  $('f').querySelectorAll('label').forEach(x=>x.style.display='');$('b').style.display=''}}
  $('b').disabled=false}catch{say('No se pudo cargar. Revisa tu conexión y recarga.',1)}})();
 })();
 </script></body></html>
